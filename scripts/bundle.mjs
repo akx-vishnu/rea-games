@@ -38,8 +38,8 @@ function inline(dir, file, out) {
     throw new Error(`circular import, the bundled page would read a module before it runs: ${[...loading.slice(cycle), full].map((f) => path.relative(root, f)).join(" -> ")}`);
   }
   if (modules.has(full)) return modules.get(full);
-  const id = `__mod${modules.size}`;
-  modules.set(full, id);
+  const mod = { id: `__mod${modules.size}` };
+  modules.set(full, mod);
   const src = fs.readFileSync(full, "utf8");
   let names;
   try {
@@ -50,17 +50,25 @@ function inline(dir, file, out) {
     }
     throw e;
   }
+  // `names` are the entries of the `return { … }` below: `a`, `c: b` or `"c": b`. The exported name comes first.
+  mod.names = new Set(names.map((n) => unquote(n.match(/^"(?:[^"\\]|\\.)*"|^[^:]*/)[0])));
   loading.push(full);
   const body = stripExports(imports(src, path.dirname(full), out));
   loading.pop();
   const left = leftoverExport(body);
   if (left) throw new Error(`${path.relative(root, full)}: export not supported by the bundler: ${left.trim()}`);
-  out.push(`const ${id} = (() => {\n${body}\nreturn { ${names.join(", ")} };\n})();\n`);
-  return id;
+  out.push(`const ${mod.id} = (() => {\n${body}\nreturn { ${names.join(", ")} };\n})();\n`);
+  return mod;
 }
+const unquote = (name) => name.replace(/^(["'])(.*)\1$/, "$2");
 function imports(src, dir, out) {
   return src.replace(IMPORT, (_, indent, list, rel, trailing) => {
-    const id = inline(dir, rel, out);
+    const { id, names } = inline(dir, rel, out);
+    // A plain destructure would give undefined where the browser refuses to load the module.
+    for (const item of list.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "").split(",")) {
+      const name = unquote(item.trim().split(/\s+as\s+/)[0]);
+      if (name && !names.has(name)) throw new Error(`${rel} does not export ${name}`);
+    }
     const binds = list.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/\s+as\s+/, ": "));
     return `${indent}const { ${binds.join(", ")} } = ${id};${trailing ?? ""}`;
   });

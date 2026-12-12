@@ -45,6 +45,17 @@ test("an import the bundler cannot inline is reported", () => {
   assert.equal(leftoverImport(`<script>\nimport("./later.mjs").then(start);\n</script>\n`), undefined);
 });
 
+test("an import of a name the module does not export stops the bundle with the module and the name", () => {
+  assert.throws(() => bundleHtml(`<script type="module">\nimport { COLS, NOPE } from "./mines.mjs";\n</script>\n`, page), {
+    message: "./mines.mjs does not export NOPE",
+  });
+  // The name in the module is what counts, not the alias it is imported as.
+  assert.throws(() => bundleHtml(`<script type="module">\nimport { NOPE as COLS } from "./mines.mjs";\n</script>\n`, page), {
+    message: "./mines.mjs does not export NOPE",
+  });
+  assert.doesNotThrow(() => bundleHtml(`<script type="module">\nimport {\n  COLS as w, // width\n  ROWS,\n} from "./mines.mjs";\n</script>\n`, page));
+});
+
 const tmpDirs = [];
 after(() => {
   for (const dir of tmpDirs) fs.rmSync(dir, { recursive: true, force: true });
@@ -60,7 +71,7 @@ function bundleModule(src) {
   const dir = tmpDir("rea-bundle-");
   fs.writeFileSync(path.join(dir, "x.mjs"), src);
   const htmlPath = path.join(dir, "index.html");
-  return () => bundleHtml(`<script type="module">\nimport { A, D } from "./x.mjs";\n</script>\n`, htmlPath);
+  return () => bundleHtml(`<script type="module">\nimport {} from "./x.mjs";\n</script>\n`, htmlPath);
 }
 
 test("a local export list is removed from the body and its names are handed back", () => {
